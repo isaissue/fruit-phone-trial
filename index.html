@@ -1,0 +1,289 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Fruit slice</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#fff7e6;--accent:#ffcf3f;--red:#ff4d4d;--ok:#7dff9a}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#2a170c;color:var(--ink);font:16px/1.5 Nunito,system-ui,sans-serif;overflow:hidden}
+#wrap{position:fixed;inset:0;display:flex;flex-direction:column;padding:12px;gap:10px}
+header{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+h1{font:32px/1.05 'Lilita One',sans-serif;margin:0;color:var(--accent);text-shadow:0 3px 0 #8a4b12;flex:1}
+.pill{font:22px/1 'Lilita One',sans-serif;background:rgba(0,0,0,.35);padding:10px 16px;border-radius:999px;display:flex;gap:8px;align-items:center}
+.pill small{font:800 13px Nunito,sans-serif;opacity:.75}
+#time.low{color:var(--red)}
+#phonePill.on{color:var(--ok)}
+button{font:20px/1 'Lilita One',sans-serif;border:0;border-radius:14px;padding:14px 26px;min-height:44px;cursor:pointer;color:#3a1d08;background:var(--accent);box-shadow:0 5px 0 #b37a10}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #b37a10}
+#endBtn{background:#ffd9d0;box-shadow:0 5px 0 #b86a58;font-size:16px;padding:10px 16px}
+#board{position:relative;flex:1;border-radius:18px;overflow:hidden;border:6px solid #22130a;touch-action:none;cursor:crosshair}
+canvas{display:block;width:100%;height:100%}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;text-align:center;padding:20px;background:rgba(30,15,5,.6)}
+.screen h2{font:52px/1.05 'Lilita One',sans-serif;margin:0;color:var(--accent);text-shadow:0 4px 0 #8a4b12}
+.screen p{margin:0;max-width:36ch;font-size:17px}
+.big{font:72px/1 'Lilita One',sans-serif;color:#fff}
+.link{display:flex;gap:16px;align-items:center;background:rgba(0,0,0,.4);padding:14px;border-radius:16px;text-align:left;flex-wrap:wrap;justify-content:center}
+#qr{background:#fff;padding:8px;border-radius:10px;width:156px;height:156px}
+#qr img,#qr canvas{display:block}
+.code{font:34px/1 'Lilita One',sans-serif;letter-spacing:.08em;color:var(--accent)}
+#status{font-size:14px;opacity:.85}
+#status.on{color:var(--ok);opacity:1}
+[hidden]{display:none!important}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="wrap">
+  <header>
+    <h1>Fruit slice</h1>
+    <div class="pill" id="phonePill"><small>iPhone</small><span id="phoneTxt">not linked</span></div>
+    <div class="pill"><small>Score</small><span id="score">0</span></div>
+    <div class="pill"><small>Time</small><span id="time">30</span></div>
+    <button id="endBtn" hidden>End game</button>
+  </header>
+  <div id="board">
+    <canvas id="c"></canvas>
+    <div class="screen" id="menu">
+      <h2>Fruit slice</h2>
+      <p>Tilt your iPhone to move the blade (or use the mouse). Every fruit you split is one point. You have 30 seconds.</p>
+      <div class="link">
+        <div id="qr"></div>
+        <div>
+          <div>Scan with your iPhone camera<br>or open the controller and type</div>
+          <div class="code" id="code">…</div>
+          <div id="status">Connecting to link server…</div>
+        </div>
+      </div>
+      <button id="startBtn">Start game</button>
+    </div>
+    <div class="screen" id="over" hidden>
+      <h2>Time's up!</h2>
+      <div class="big" id="final">0</div>
+      <p id="best">fruits sliced</p>
+      <button id="againBtn">Play again</button>
+    </div>
+  </div>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script>
+{
+const C=document.getElementById('c'),g=C.getContext('2d'),board=document.getElementById('board');
+const $=id=>document.getElementById(id);
+const GAME=30;
+let W=0,H=0,dpr=1;
+function size(){dpr=Math.min(devicePixelRatio||1,2);W=board.clientWidth;H=board.clientHeight;C.width=W*dpr;C.height=H*dpr;g.setTransform(dpr,0,0,dpr,0,0)}
+const ro=new ResizeObserver(size);ro.observe(board);size();
+
+const TYPES=[
+ {skin:'#2f9e44',dark:'#1b6b2c',flesh:'#ff4d5e',rim:'#f4ffe0',seed:'#222',r:46,kind:'melon'},
+ {skin:'#ff9d1c',dark:'#e07800',flesh:'#ffc04a',rim:'#fff1c9',seed:null,r:32,kind:'orange'},
+ {skin:'#e8323c',dark:'#a8121c',flesh:'#fff3cf',rim:'#fffbe9',seed:'#5a3210',r:31,kind:'apple'},
+ {skin:'#8a6236',dark:'#5e3f1e',flesh:'#8fd14f',rim:'#e9ffd0',seed:'#1a1a1a',r:27,kind:'kiwi'},
+ {skin:'#ffe14a',dark:'#e0b800',flesh:'#fff59a',rim:'#fffde0',seed:null,r:28,kind:'lemon'},
+ {skin:'#7b3fb3',dark:'#4e1f80',flesh:'#f2e6ff',rim:'#ffffff',seed:'#4e1f80',r:30,kind:'plum'}
+];
+
+let state='menu',fruits=[],halves=[],splats=[],drops=[],trail=[],score=0,start=0,nextSpawn=0,last=0;
+let mousePrev=null,audio=null;
+/* phone cursor: target from phone (0..1), smoothed position in px */
+let phone={on:false,tx:.5,ty:.5,x:null,y:null,prev:null};
+
+function spawn(){
+  const t=TYPES[Math.random()*TYPES.length|0];
+  fruits.push({t,x:t.r+Math.random()*(W-2*t.r),y:-t.r-10,vx:(Math.random()-.5)*80,vy:60+Math.random()*90,rot:Math.random()*6,vr:(Math.random()-.5)*3});
+}
+function lighten(hex){const n=parseInt(hex.slice(1),16);const f=c=>Math.min(255,c+70);return `rgb(${f(n>>16)},${f(n>>8&255)},${f(n&255)})`}
+
+function drawWhole(f){
+  const t=f.t,r=t.r;
+  g.save();g.translate(f.x,f.y);g.rotate(f.rot);
+  const gr=g.createRadialGradient(-r*.35,-r*.35,r*.1,0,0,r);
+  gr.addColorStop(0,lighten(t.skin));gr.addColorStop(1,t.dark);
+  g.fillStyle=gr;g.beginPath();
+  if(t.kind==='lemon')g.ellipse(0,0,r*1.15,r*.9,0,0,7);else g.arc(0,0,r,0,7);
+  g.fill();
+  if(t.kind==='melon'){g.strokeStyle=t.dark;g.lineWidth=5;for(let i=-2;i<=2;i++){g.beginPath();g.ellipse(i*r*.32,0,r*.12,r*.95,0,0,7);g.stroke()}}
+  if(t.kind==='kiwi'){g.fillStyle='rgba(0,0,0,.15)';for(let i=0;i<20;i++){const a=i*2.4,d=(i%5)/5*r*.8;g.fillRect(Math.cos(a)*d,Math.sin(a)*d,2,2)}}
+  if(t.kind==='apple'||t.kind==='plum'||t.kind==='orange'){
+    g.strokeStyle='#5a3210';g.lineWidth=3;g.beginPath();g.moveTo(0,-r*.8);g.quadraticCurveTo(2,-r*1.1,5,-r*1.25);g.stroke();
+    g.fillStyle='#4caf50';g.beginPath();g.ellipse(r*.3,-r*1.05,r*.28,r*.12,-.5,0,7);g.fill();
+  }
+  g.fillStyle='rgba(255,255,255,.45)';g.beginPath();g.ellipse(-r*.4,-r*.4,r*.22,r*.12,-.7,0,7);g.fill();
+  g.restore();
+}
+function drawHalf(h){
+  const t=h.t,r=t.r;
+  g.save();g.translate(h.x,h.y);g.rotate(h.ang+h.rot);
+  const a0=h.side>0?0:Math.PI,a1=a0+Math.PI;
+  g.fillStyle=t.dark;g.beginPath();g.arc(0,0,r,a0,a1);g.closePath();g.fill();
+  g.fillStyle=t.rim;g.beginPath();g.arc(0,0,r*.9,a0,a1);g.closePath();g.fill();
+  g.fillStyle=t.flesh;g.beginPath();g.arc(0,0,r*.8,a0,a1);g.closePath();g.fill();
+  if(t.kind==='orange'||t.kind==='lemon'){g.strokeStyle=t.rim;g.lineWidth=2;for(let i=1;i<6;i++){const a=a0+i*Math.PI/6;g.beginPath();g.moveTo(0,0);g.lineTo(Math.cos(a)*r*.8,Math.sin(a)*r*.8);g.stroke()}}
+  if(t.seed){g.fillStyle=t.seed;const n=t.kind==='kiwi'?9:t.kind==='melon'?6:2;
+    for(let i=0;i<n;i++){const a=a0+(i+.5)*Math.PI/n,d=t.kind==='kiwi'?r*.38:t.kind==='melon'?r*.5:r*.25;
+      g.beginPath();g.ellipse(Math.cos(a)*d,Math.sin(a)*d,2.6,4.2,a,0,7);g.fill()}}
+  if(t.kind==='kiwi'){g.fillStyle='#f6ffd8';g.beginPath();g.arc(0,0,r*.2,a0,a1);g.fill()}
+  g.restore();
+}
+function drawBoard(){
+  g.fillStyle='#5a3520';g.fillRect(0,0,W,H);
+  const pw=Math.max(90,W/6);
+  for(let x=0,i=0;x<W;x+=pw,i++){
+    g.fillStyle=i%2?'#62391f':'#55321b';g.fillRect(x,0,pw-3,H);
+    g.fillStyle='#2e1a0d';g.fillRect(x+pw-3,0,3,H);
+    g.strokeStyle='rgba(0,0,0,.12)';g.lineWidth=1.5;
+    for(let k=1;k<4;k++){g.beginPath();g.moveTo(x+pw*k/4,0);for(let y=0;y<=H;y+=40)g.lineTo(x+pw*k/4+Math.sin(y/90+i+k)*6,y);g.stroke()}
+  }
+}
+
+function slice(f,ang){
+  score++;$('score').textContent=score;
+  for(const side of [1,-1]){
+    const px=Math.cos(ang+Math.PI/2)*side,py=Math.sin(ang+Math.PI/2)*side;
+    halves.push({t:f.t,x:f.x+px*4,y:f.y+py*4,vx:f.vx+px*90,vy:Math.min(f.vy,40)+py*90-60,ang,side,rot:0,vr:side*(1.5+Math.random()*2)});
+  }
+  splats.push({x:f.x,y:f.y,c:f.t.flesh,r:f.t.r*1.3,life:1,seed:Math.random()*10});
+  for(let i=0;i<10;i++){const a=Math.random()*7,s=80+Math.random()*200;drops.push({x:f.x,y:f.y,vx:Math.cos(a)*s,vy:Math.sin(a)*s-80,c:f.t.flesh,life:1})}
+  blip();
+  if(conn&&conn.open)try{conn.send({hit:1})}catch(e){}
+}
+function blip(){
+  if(!audio)return;
+  try{const o=audio.createOscillator(),v=audio.createGain(),n=audio.currentTime;
+    o.type='triangle';o.frequency.setValueAtTime(900,n);o.frequency.exponentialRampToValueAtTime(220,n+.12);
+    v.gain.setValueAtTime(.12,n);v.gain.exponentialRampToValueAtTime(.001,n+.15);
+    o.connect(v).connect(audio.destination);o.start(n);o.stop(n+.16)}catch(e){}
+}
+function segHit(ax,ay,bx,by,cx,cy,r){
+  const dx=bx-ax,dy=by-ay,l=dx*dx+dy*dy;let t=l?((cx-ax)*dx+(cy-ay)*dy)/l:0;t=Math.max(0,Math.min(1,t));
+  const ex=ax+t*dx-cx,ey=ay+t*dy-cy;return ex*ex+ey*ey<r*r;
+}
+/* one blade move from a to b, from mouse or phone */
+function blade(a,b){
+  trail.push({x:b.x,y:b.y,t:performance.now()});
+  if(state!=='play'||!a)return;
+  for(let i=fruits.length-1;i>=0;i--){const f=fruits[i];
+    if(segHit(a.x,a.y,b.x,b.y,f.x,f.y,f.t.r)){fruits.splice(i,1);slice(f,Math.atan2(b.y-a.y,b.x-a.x))}}
+}
+
+function point(e){const b=board.getBoundingClientRect();return{x:e.clientX-b.left,y:e.clientY-b.top}}
+board.addEventListener('pointermove',e=>{const p=point(e);blade(mousePrev,p);mousePrev=p});
+board.addEventListener('pointerdown',e=>{mousePrev=point(e)});
+board.addEventListener('pointerleave',()=>{mousePrev=null});
+
+function begin(){
+  try{audio=audio||new (window.AudioContext||window.webkitAudioContext)();audio.resume()}catch(e){}
+  fruits=[];halves=[];splats=[];drops=[];score=0;$('score').textContent=0;$('time').textContent=GAME;$('time').classList.remove('low');
+  $('menu').hidden=true;$('over').hidden=true;$('endBtn').hidden=false;
+  state='play';start=performance.now();nextSpawn=0;send({state});
+}
+function finish(){
+  if(state!=='play')return;
+  state='over';$('endBtn').hidden=true;fruits=[];
+  $('final').textContent=score;
+  let best=0;try{best=+localStorage.getItem('fruitBest')||0;if(score>best){best=score;localStorage.setItem('fruitBest',best)}}catch(e){best=Math.max(best,score)}
+  $('best').textContent=`fruits sliced · best ${best}`;
+  $('over').hidden=false;send({state,score});
+}
+$('startBtn').addEventListener('click',begin);
+$('againBtn').addEventListener('click',begin);
+$('endBtn').addEventListener('click',finish);
+
+/* ---------- iPhone link (PeerJS, WebRTC) ---------- */
+let peer=null,conn=null;
+function send(m){if(conn&&conn.open)try{conn.send(m)}catch(e){}}
+function setStatus(t,on){$('status').textContent=t;$('status').classList.toggle('on',!!on);
+  $('phoneTxt').textContent=on?'linked':'not linked';$('phonePill').classList.toggle('on',!!on)}
+function makePeer(){
+  if(!window.Peer){setStatus('Could not load the link library. Check your internet connection.');return}
+  const code=String(10000+Math.floor(Math.random()*90000));
+  peer=new Peer('fruitslice-'+code);
+  peer.on('open',()=>{
+    $('code').textContent=code;
+    const url=new URL('controller.html?room='+code,location.href).href;
+    $('qr').innerHTML='';
+    if(window.QRCode)new QRCode($('qr'),{text:url,width:140,height:140});
+    setStatus('Waiting for your iPhone…');
+  });
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'){peer.destroy();makePeer();return}
+    if(!phone.on)setStatus('Link problem: '+e.type+'. Reload the page to try again.');
+  });
+  peer.on('disconnected',()=>{try{peer.reconnect()}catch(e){}});
+  peer.on('connection',c=>{
+    if(conn)try{conn.close()}catch(e){}
+    conn=c;
+    c.on('open',()=>{phone.on=true;phone.x=null;setStatus('iPhone linked! Tilt to move the blade.',true);send({state})});
+    c.on('data',m=>{
+      if(!m)return;
+      if(typeof m.x==='number'){phone.tx=Math.max(0,Math.min(1,m.x));phone.ty=Math.max(0,Math.min(1,m.y))}
+      if(m.cmd==='start'&&state!=='play')begin();
+      if(m.cmd==='end')finish();
+    });
+    c.on('close',()=>{if(conn===c){conn=null;phone.on=false;phone.prev=null;setStatus('iPhone disconnected. Scan again to relink.')}});
+  });
+}
+makePeer();
+
+function frame(now){
+  const dt=Math.min(.05,(now-(last||now))/1000);last=now;
+  if(state==='play'){
+    const left=Math.max(0,GAME-(now-start)/1000);
+    $('time').textContent=Math.ceil(left);$('time').classList.toggle('low',left<=5);
+    if(left<=0)finish();
+    if(now>nextSpawn){spawn();if(Math.random()<.3)spawn();nextSpawn=now+380+Math.random()*420}
+  }
+  /* move the phone blade toward its target, slicing along the way */
+  if(phone.on){
+    const tx=phone.tx*W,ty=phone.ty*H;
+    if(phone.x===null){phone.x=tx;phone.y=ty}
+    const k=1-Math.pow(.0005,dt);
+    const nx=phone.x+(tx-phone.x)*k,ny=phone.y+(ty-phone.y)*k;
+    const p={x:nx,y:ny};
+    if(Math.hypot(nx-phone.x,ny-phone.y)>.5)blade(phone.prev,p);
+    phone.prev=p;phone.x=nx;phone.y=ny;
+  }
+  for(const f of fruits){f.vy+=180*dt;f.x+=f.vx*dt;f.y+=f.vy*dt;f.rot+=f.vr*dt;if(f.x<f.t.r||f.x>W-f.t.r)f.vx*=-1}
+  fruits=fruits.filter(f=>f.y<H+f.t.r+20);
+  for(const h of halves){h.vy+=600*dt;h.x+=h.vx*dt;h.y+=h.vy*dt;h.rot+=h.vr*dt}
+  halves=halves.filter(h=>h.y<H+80);
+  for(const d of drops){d.vy+=600*dt;d.x+=d.vx*dt;d.y+=d.vy*dt;d.life-=dt*1.6}
+  drops=drops.filter(d=>d.life>0);
+  for(const s of splats)s.life-=dt*.35;
+  splats=splats.filter(s=>s.life>0);
+
+  drawBoard();
+  for(const s of splats){g.globalAlpha=s.life*.55;g.fillStyle=s.c;g.beginPath();
+    for(let i=0;i<14;i++){const a=i/14*Math.PI*2,rr=s.r*(.7+.35*Math.sin(i*2.7+s.seed));g.lineTo(s.x+Math.cos(a)*rr,s.y+Math.sin(a)*rr)}
+    g.fill()}
+  g.globalAlpha=1;
+  for(const h of halves)drawHalf(h);
+  for(const f of fruits)drawWhole(f);
+  for(const d of drops){g.globalAlpha=Math.max(0,d.life);g.fillStyle=d.c;g.beginPath();g.arc(d.x,d.y,4,0,7);g.fill()}
+  g.globalAlpha=1;
+
+  trail=trail.filter(p=>now-p.t<140);
+  if(trail.length>1){
+    g.lineCap='round';g.lineJoin='round';
+    for(let i=1;i<trail.length;i++){const k=i/trail.length;
+      g.strokeStyle=`rgba(255,255,255,${k})`;g.lineWidth=2+k*7;g.shadowColor='#bfe9ff';g.shadowBlur=12;
+      g.beginPath();g.moveTo(trail[i-1].x,trail[i-1].y);g.lineTo(trail[i].x,trail[i].y);g.stroke()}
+    g.shadowBlur=0;
+  }
+  if(phone.on&&phone.x!==null){
+    g.fillStyle='rgba(191,233,255,.9)';g.beginPath();g.arc(phone.x,phone.y,7,0,7);g.fill();
+    g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(phone.x,phone.y,13,0,7);g.stroke();
+  }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
