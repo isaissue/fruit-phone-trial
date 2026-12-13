@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Fruit slice controller</title>
+<link href="https://fonts.googleapis.com/css2?family=Lilita+One&family=Nunito:wght@600;800&display=swap" rel="stylesheet">
+<style>
+:root{--ink:#fff7e6;--accent:#ffcf3f;--ok:#7dff9a}
+*{box-sizing:border-box;min-width:0;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+body{margin:0;min-height:100vh;min-height:100dvh;background:#4a2b18;color:var(--ink);font:17px/1.45 Nunito,system-ui,sans-serif;display:flex;flex-direction:column;gap:14px;padding:18px;padding-top:max(18px,env(safe-area-inset-top))}
+h1{font:34px/1.05 'Lilita One',sans-serif;margin:0;color:var(--accent);text-shadow:0 3px 0 #8a4b12}
+p{margin:0}
+button{font:22px/1 'Lilita One',sans-serif;border:0;border-radius:16px;padding:16px;min-height:56px;width:100%;color:#3a1d08;background:var(--accent);box-shadow:0 5px 0 #b37a10}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #b37a10}
+button.alt{background:#ffd9d0;box-shadow:0 5px 0 #b86a58}
+button.ghost{background:rgba(255,255,255,.15);color:var(--ink);box-shadow:none}
+input[type=text]{font:30px 'Lilita One',sans-serif;letter-spacing:.1em;text-align:center;width:100%;padding:12px;border-radius:14px;border:3px solid #22130a;background:#fff7e6;color:#3a1d08}
+.row{display:flex;gap:10px}
+#pad{position:relative;aspect-ratio:16/10;background:#5a3520;border:5px solid #22130a;border-radius:16px;overflow:hidden}
+#dot{position:absolute;width:22px;height:22px;margin:-11px 0 0 -11px;border-radius:50%;background:#bfe9ff;box-shadow:0 0 14px #bfe9ff;left:50%;top:50%}
+#status{font-weight:800}
+#status.on{color:var(--ok)}
+.seg{display:flex;background:rgba(0,0,0,.3);border-radius:14px;padding:4px}
+.seg button{background:transparent;color:var(--ink);box-shadow:none;font-size:18px;min-height:48px;padding:10px}
+.seg button.sel{background:var(--accent);color:#3a1d08}
+label{display:flex;flex-direction:column;gap:6px;font-weight:800}
+input[type=range]{width:100%;height:36px}
+#play{display:flex;flex-direction:column;gap:14px}
+[hidden]{display:none!important}
+small{opacity:.8}
+</style>
+</head>
+<body>
+<h1>Fruit slice controller</h1>
+
+<section id="join">
+  <p style="margin-bottom:12px">Type the 6-digit code shown on your Mac, then tap Connect. Allow motion access when Safari asks.</p>
+  <input type="text" id="room" inputmode="numeric" maxlength="6" placeholder="123456" style="margin-bottom:12px">
+  <button id="connect">Connect</button>
+  <p id="err" style="margin-top:12px;color:#ffb3a3"></p>
+</section>
+
+<section id="play" hidden>
+  <p id="status">Connecting…</p>
+  <div id="pad"><div id="dot"></div></div>
+  <button id="center" class="ghost">Recenter (hold phone comfortably, then tap)</button>
+  <div class="row"><button id="start">Start game</button><button id="end" class="alt">End game</button></div>
+  <div class="seg" role="group" aria-label="Control style">
+    <button id="mTilt" class="sel">Tilt</button><button id="mPoint">Point like a remote</button>
+  </div>
+  <label>Sensitivity<input type="range" id="sens" min="8" max="45" value="22"><small>Further right = a small tilt moves further</small></label>
+</section>
+
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+{
+const $=id=>document.getElementById(id);
+const q=new URLSearchParams(location.search).get('room');
+if(q)$('room').value=q.replace(/\D/g,'').slice(0,6);
+
+let client=null,room='',linkedOk=false,lastSend=0,mode='tilt',o={a:0,b:0,g:0},zero=null,x=.5,y=.5,lastSent='',wake=null;
+
+function wrap(d){return ((d+540)%360)-180}
+function onOri(e){
+  if(e.beta==null)return;
+  o={a:e.alpha||0,b:e.beta,g:e.gamma||0};
+  if(!zero)zero={...o};
+}
+function recenter(){zero={...o}}
+
+function compute(){
+  if(!zero)return;
+  const R=+$('sens').value;
+  /* invert slider: higher value = more sensitive = fewer degrees for full screen */
+  const span=53-R;
+  if(mode==='tilt'){
+    x=.5+(o.g-zero.g)/(2*span);
+    y=.5+(o.b-zero.b)/(2*span);
+  }else{
+    x=.5-wrap(o.a-zero.a)/(2*span);
+    y=.5-(o.b-zero.b)/(2*span);
+  }
+  x=Math.max(0,Math.min(1,x));y=Math.max(0,Math.min(1,y));
+}
+function loop(){
+  compute();
+  $('dot').style.left=x*100+'%';$('dot').style.top=y*100+'%';
+  const key=x.toFixed(3)+','+y.toFixed(3);
+  const now=performance.now();
+  if(key!==lastSent&&now-lastSend>33){lastSent=key;lastSend=now;send({p:[+x.toFixed(3),+y.toFixed(3)]})}
+  requestAnimationFrame(loop);
+}
+
+async function askMotion(){
+  const D=window.DeviceOrientationEvent;
+  if(D&&typeof D.requestPermission==='function'){
+    const r=await D.requestPermission();
+    if(r!=='granted')throw new Error('Motion access was not allowed. In Safari, tap the aA button › Website Settings, or close and reopen the page and tap Allow.');
+  }
+  addEventListener('deviceorientation',onOri);
+}
+async function keepAwake(){try{wake=await navigator.wakeLock.request('screen')}catch(e){}}
+document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible'&&client)keepAwake()});
+
+function send(m){if(client&&client.connected)try{client.publish('fruitslice/'+room+'/p',JSON.stringify(m))}catch(e){}}
+function status(t,on){$('status').textContent=t;$('status').classList.toggle('on',!!on)}
+const dec=new TextDecoder();
+$('connect').addEventListener('click',async()=>{
+  $('err').textContent='';
+  const code=$('room').value.replace(/\D/g,'');
+  if(code.length!==6){$('err').textContent='Please type the 6-digit code from your Mac.';return}
+  try{await askMotion()}catch(e){$('err').textContent=e.message;return}
+  if(!window.mqtt){$('err').textContent='Could not load the link library. Check your internet connection and reload.';return}
+  room=code;
+  $('join').hidden=true;$('play').hidden=false;
+  keepAwake();
+  status('Connecting to the relay server…');
+  client=mqtt.connect('wss://broker.hivemq.com:8884/mqtt',{clientId:'fs-ph-'+room+'-'+Math.random().toString(16).slice(2,8),clean:true,reconnectPeriod:2000,connectTimeout:8000});
+  client.on('connect',()=>{
+    client.subscribe('fruitslice/'+room+'/m');
+    send({cmd:'hello'});
+    if(!linkedOk)status('Looking for the game with code '+room+'…');
+    setTimeout(()=>{if(!linkedOk)status('No game answered code '+room+'. Check the code on your Mac (it changes each time the page reloads), then reload this page.')},5000);
+  });
+  client.on('reconnect',()=>status('Reconnecting…'));
+  client.on('error',e=>status('Relay problem: '+((e&&e.message)||e)));
+  client.on('message',(t,buf)=>{
+    let m;try{m=JSON.parse(dec.decode(buf))}catch(e){return}
+    if(!linkedOk){linkedOk=true;status('Linked to your Mac. Tilt to slice!',true)}
+    if(m.state==='over')status(`Time's up! You sliced ${m.score}.`,true);
+    else if(m.state==='play')status('Go go go!',true);
+  });
+  setInterval(()=>send({hb:1}),1000);
+  requestAnimationFrame(loop);
+});
+$('center').addEventListener('click',recenter);
+$('start').addEventListener('click',()=>{recenter();send({cmd:'start'})});
+$('end').addEventListener('click',()=>send({cmd:'end'}));
+for(const [id,m] of [['mTilt','tilt'],['mPoint','point']])
+  $(id).addEventListener('click',()=>{mode=m;recenter();$('mTilt').classList.toggle('sel',m==='tilt');$('mPoint').classList.toggle('sel',m==='point')});
+}
+</script>
+</body>
+</html>
